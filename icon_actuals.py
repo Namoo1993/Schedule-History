@@ -247,8 +247,53 @@ def summarize(path, export=False):
     return out
 
 
+# 해영 탭 실적: 수입 엑셀(POL=CN,VN,JP,TH,HK, POD 비움)에 이미 들어 있는 삼국 구간을
+# 나라로 합치지 않고 POL·POD 항구별로 따로 뽑는다 -> data/actuals_hy.json
+_NCK_CN, _NCK_JP = ("CNDLC", "CNYNT"), ("JPTYO", "JPYOK", "JPNGO", "JPSMZ")
+HY_PAIRS = ({(a, b) for a in _NCK_CN for b in _NCK_JP}          # NCK E
+            | {(b, a) for a in _NCK_CN for b in _NCK_JP}        # NCK W
+            | {("CNTAO", "VNHPH"),                              # IQH
+               ("VNSGN", "THBKK"), ("VNSGN", "THLCH"),          # KVT/VTX VN
+               ("THBKK", "VNSGN"), ("THLCH", "VNSGN")})         # KVT/VTX TH
+SUM_OUT_HY = BASE / "data" / "actuals_hy.json"
+
+
+def summarize_hy(path):
+    """항차(VVD) -> [POL·POD 항구별 TEU·금액] (HY_PAIRS 구간만, FEE 제외)"""
+    head, rows = read_rows(path)
+    c_vvd, c_pol, c_pod = head.get("VVD", 6), head.get("POL", 13), head.get("POD", 14)
+    c_teu, c_type = head.get("TEU", 20), head.get("Type", 16)
+    c_obd = head.get("On Board\nDate", 10)
+    num = lambda v: float(v) if isinstance(v, (int, float)) else 0.0
+    agg = {}
+    for r in rows:
+        vvd = (r[c_vvd] or "").strip()
+        pol, pod = (r[c_pol] or "").strip(), (r[c_pod] or "").strip()
+        if not vvd or (pol, pod) not in HY_PAIRS:
+            continue
+        if str(r[c_type] or "").strip().upper() == "FEE":
+            continue
+        g = agg.setdefault(vvd, {}).setdefault((pol, pod), {"teu": 0.0, "amt": 0.0, "bl": 0, "obd": ""})
+        g["teu"] += num(r[c_teu])
+        g["amt"] += num(r[29])   # AD열 = Income S.TTL
+        g["bl"] += 1
+        obd = str(r[c_obd] or "")[:10]
+        if obd and (not g["obd"] or obd < g["obd"]):
+            g["obd"] = obd
+    return {vvd: [{"pol": pol, "pod": pod, "teu": round(g["teu"], 2), "amt": round(g["amt"], 2),
+                   "bl": g["bl"], "obd": g["obd"]} for (pol, pod), g in sorted(groups.items())]
+            for vvd, groups in agg.items()}
+
+
 def build_summary(xlsx, period, export=False):
     """뷰어용 항차별 합계 파일을 만든다. (비밀번호는 나중에 붙이기로 해서 지금은 평문)"""
+    if not export:
+        hy = summarize_hy(xlsx)
+        SUM_OUT_HY.parent.mkdir(exist_ok=True)
+        SUM_OUT_HY.write_text(json.dumps({
+            "updated": now_kst().strftime("%Y-%m-%d %H:%M"), "period": period,
+            "source": xlsx.name, "vvd": hy}, ensure_ascii=False), encoding="utf-8")
+        log("  해영 실적 저장: data/%s (항차 %d개)" % (SUM_OUT_HY.name, len(hy)))
     summary = summarize(xlsx, export)
     sum_out = SUM_OUT_EX if export else SUM_OUT
     payload = {
