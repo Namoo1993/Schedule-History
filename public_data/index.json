@@ -1,5 +1,13 @@
 [
  {
+  "date": "2026-12-18",
+  "session": "AM",
+  "session_kor": "오전",
+  "label": "2026.12.18 오전",
+  "vessels": 1323,
+  "collected_at": "2026-12-18 09:00:07"
+ },
+ {
   "date": "2026-12-17",
   "session": "AM",
   "session_kor": "오전",
